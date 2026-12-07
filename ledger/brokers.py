@@ -40,7 +40,13 @@ def _csv_lines(
             raw = line.rstrip("\r\n")
             if not raw.strip():
                 continue
-            fields = next(csv.reader([raw], delimiter=delimiter))
+            try:
+                fields = next(csv.reader([raw], delimiter=delimiter))
+            except csv.Error as err:  # e.g. a field over the csv module's 128 KiB limit
+                if header is None:
+                    raise InputError(f"{path.name}: cannot read the header ({err})") from err
+                yield line_no, raw, {}, True
+                continue
             if header is None:
                 header = [name.strip() for name in fields]
                 missing = [name for name in columns if name not in header]
@@ -181,4 +187,10 @@ def read_all(input_dir: Path) -> list[RawRecord]:
             raise InputError(f"{name}: not valid UTF-8 ({err.reason} at byte {err.start})") from err
         except json.JSONDecodeError as err:
             raise InputError(f"{name}: invalid JSON ({err.msg}, line {err.lineno})") from err
+        except InputError:
+            raise
+        except RecursionError as err:
+            raise InputError(f"{name}: JSON is nested too deeply to read") from err
+        except ValueError as err:  # e.g. an integer longer than Python's digit limit
+            raise InputError(f"{name}: unreadable value ({err})") from err
     return records

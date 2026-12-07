@@ -207,3 +207,26 @@ def test_broker_c_bad_structure_is_a_clear_error(tmp_path, body):
 
 def test_sub_second_timestamps_are_truncated():
     assert to_utc("2026-04-13T12:49:02.900+02:00", "iso") == datetime(2026, 4, 13, 10, 49, 2, tzinfo=timezone.utc)
+
+
+def test_oversized_csv_field_is_one_anomaly_not_a_crash(tmp_path):
+    path = tmp_path / "broker_a.csv"
+    path.write_text(
+        "Date,Symbol,Side,Quantity,Price,Commission\n"
+        f'04/01/2026,"{"X" * 200_000}",BUY,1,1.00,0\n'
+        "04/02/2026,AAPL,BUY,1,1.00,0\n",
+        encoding="utf-8",
+    )
+    results = [validate(r) for r in read_broker_a(path)]
+    assert [(r.source_row, getattr(r, "reason", "kept")) for r in results] == [(2, "unparseable_number"), (3, "kept")]
+
+
+@pytest.mark.parametrize("body", ["[" * 100_000 + "]" * 100_000, '{"orders": [], "n": ' + "9" * 5000 + "}"])
+def test_unreadable_json_is_a_clear_input_error(tmp_path, body):
+    from ledger.brokers import read_all
+
+    (tmp_path / "broker_a.csv").write_text("Date,Symbol,Side,Quantity,Price,Commission\n", encoding="utf-8")
+    (tmp_path / "broker_b.csv").write_text("Trade Date;Instrument;Direction;Quantity;Price;Currency;Fee\n", encoding="utf-8")
+    (tmp_path / "broker_c.json").write_text(body, encoding="utf-8")
+    with pytest.raises(InputError, match="broker_c.json"):
+        read_all(tmp_path)
