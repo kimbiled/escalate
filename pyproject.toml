@@ -1,0 +1,9 @@
+[project]
+name = "ledger"
+version = "0.1.0"
+description = "Merge messy broker exports into one USD trade ledger with FIFO P&L"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
