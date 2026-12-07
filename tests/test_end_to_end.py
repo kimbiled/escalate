@@ -89,3 +89,23 @@ def test_every_input_row_is_in_the_ledger_or_dropped_with_a_reason():
     dropped = {(a.source_file, a.source_row) for a in result.anomalies if a.reason != "sell_exceeds_holdings"}
     assert in_ledger.isdisjoint(dropped)
     assert in_ledger | dropped == records
+
+
+def test_cli_reports_an_unwritable_output_folder_without_a_traceback(tmp_path, capsys):
+    from ledger.__main__ import main
+
+    cache = tmp_path / "cache"  # stays empty: USD-only input needs no FX request
+    not_a_dir = tmp_path / "out.csv"
+    not_a_dir.write_text("I am a file", encoding="utf-8")
+
+    data = tmp_path / "in"
+    data.mkdir()
+    (data / "broker_a.csv").write_text("Date,Symbol,Side,Quantity,Price,Commission\n04/01/2026,AAPL,BUY,1,1.00,0\n", encoding="utf-8")
+    (data / "broker_b.csv").write_text("Trade Date;Instrument;Direction;Quantity;Price;Currency;Fee\n", encoding="utf-8")
+    (data / "broker_c.json").write_text('{"orders": []}', encoding="utf-8")
+
+    code = main(["--input", str(data), "--out", str(not_a_dir), "--cache-dir", str(cache)])
+    assert code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: cannot write output to") and "Traceback" not in err
+    assert not_a_dir.read_text(encoding="utf-8") == "I am a file"

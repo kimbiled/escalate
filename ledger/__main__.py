@@ -33,10 +33,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {err}", file=sys.stderr)
         return 2
 
-    args.out.mkdir(parents=True, exist_ok=True)
-    write_ledger(args.out / "ledger.csv", result.ledger)
-    write_pnl(args.out / "pnl.csv", result.pnl)
-    write_anomalies(args.out / "anomalies.csv", result.anomalies)
+    try:
+        args.out.mkdir(parents=True, exist_ok=True)
+        write_ledger(args.out / "ledger.csv", result.ledger)
+        write_pnl(args.out / "pnl.csv", result.pnl)
+        write_anomalies(args.out / "anomalies.csv", result.anomalies)
+    except OSError as err:  # --out is a file, not writable, disk full, ...
+        print(f"error: cannot write output to {args.out}: {err.strerror or err}", file=sys.stderr)
+        return 2
     print(
         f"ledger: {len(result.ledger)} trades, pnl: {len(result.pnl)} tickers, "
         f"anomalies: {len(result.anomalies)}, FX HTTP calls: {source.http_calls} -> {args.out}/"
