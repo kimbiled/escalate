@@ -33,6 +33,12 @@
 - Lookup: the latest publication date `<=` the trade's UTC date. The ECB has no 2026-04-03 (Good Friday) or 2026-04-06 (Easter Monday), so B 5 (06.04, PLN) uses 2026-04-02; B 9 (Saturday 11.04) uses 2026-04-10. C 34 `2026-05-05T00:40+02:00` is 2026-05-04 in UTC and uses that day's rate.
 - If no earlier date exists the run fails instead of guessing.
 
+### P&L
+- FIFO per ticker across all brokers, in ledger order. Lots carry unrounded `price_usd`; rounding happens only in the writers.
+- A SELL larger than the open lots stays in `ledger.csv` and is also listed in `anomalies.csv` as `sell_exceeds_holdings`. Only its matched part is in P&L; the rest does not open a short, and later BUYs do not cover it. Only C 13 hits this: TSLA holds 30 and sells 50.
+- `realized_pnl_usd` subtracts every fee of the ticker, BUY fees and the over-sized SELL's fee included.
+- Date-only trades (A, B) sit at `T00:00:00Z`, so on the same day they come before broker C's timed fills. That decides which lot a SELL matches; it is a consequence of the spec's ordering rule, not a choice.
+
 ## What I'd do next
 
 ## Time spent
