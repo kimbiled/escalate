@@ -19,6 +19,13 @@
 - One reason per anomaly row; the first failing check wins: `bad_date`, `missing_ticker`, `bad_side`, `unparseable_number` (quantity, price, fee), `non_positive_quantity`, `non_positive_price`, `unknown_currency`.
 - An empty fee is 0; a fee that does not parse is `unparseable_number`. Negative fees are kept as given (could be rebates); none occur.
 
+### Duplicates
+- The 1 s window is inclusive (`Δt <= 1 s`). It has to be: C fills 9 and 10 repeat fill 6 exactly one second later.
+- A row is compared only with *kept* rows of the same broker, walking in ledger order (`executed_at_utc`, then `trade_id`). The first is kept; every later match, exact copies included, is logged as `duplicate`.
+- Dedupe does not rely on neighbouring rows: A 43 and A 49 repeat A 16 and A 24 from far up the file.
+- Quantity and price compare as numbers (`10` == `10.0`). `fill_id` is not part of the key.
+- The `trade_id` tie-break is plain string order (`A-10` before `A-9`), as the spec asks. FIFO runs in the same order.
+
 ## What I'd do next
 
 ## Time spent
