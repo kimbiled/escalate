@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from ledger.brokers import read_broker_a, read_broker_b, read_broker_c
+from ledger.brokers import InputError, read_broker_a, read_broker_b, read_broker_c
 from ledger.model import Anomaly, RawRecord, Trade
 from ledger.parse import ParseError, normalize_ticker, parse_number, parse_side, to_utc
 from ledger.validate import validate
@@ -165,3 +165,45 @@ def test_validate_reasons(overrides, reason):
     result = validate(raw_record(**overrides))
     assert isinstance(result, Anomaly)
     assert (result.reason, result.source_row, result.raw) == (reason, 2, "line")
+
+
+def test_csv_rows_with_wrong_field_count_are_logged_not_guessed(tmp_path):
+    path = tmp_path / "broker_a.csv"
+    path.write_text(
+        "Date,Symbol,Side,Quantity,Price,Commission\n"
+        "04/01/2026,AAPL,BUY,80,231.29\n"           # short: fee would silently become 0
+        "04/01/2026,AAPL,BUY,80,1,179.46,1.00\n",   # long: price would silently become 1
+        encoding="utf-8",
+    )
+    results = [validate(r) for r in read_broker_a(path)]
+    assert [(a.source_row, a.reason) for a in results] == [(2, "unparseable_number"), (3, "unparseable_number")]
+
+
+def test_csv_header_missing_a_column_stops_the_run(tmp_path):
+    path = tmp_path / "broker_a.csv"
+    path.write_text("Date,Symbol,Side,Quantity,Price,Fees\n", encoding="utf-8")
+    with pytest.raises(InputError, match="Commission"):
+        read_broker_a(path)
+
+
+def test_broker_c_fill_that_is_not_an_object_is_counted_and_logged(tmp_path):
+    path = tmp_path / "broker_c.json"
+    path.write_text(
+        '{"orders": [{"symbol": "MSFT", "side": "BUY", "currency": "USD", "fills": [null, "x"]},'
+        ' {"symbol": "MSFT", "side": "BUY", "currency": "USD", "fills": null}]}',
+        encoding="utf-8",
+    )
+    results = [validate(r) for r in read_broker_c(path)]
+    assert [(a.source_row, a.reason, a.raw) for a in results] == [(1, "unparseable_number", "null"), (2, "unparseable_number", '"x"')]
+
+
+@pytest.mark.parametrize("body", ['[]', '{"orders": null}', '{"orders": [1]}', '{"orders": [{"fills": 5}]}'])
+def test_broker_c_bad_structure_is_a_clear_error(tmp_path, body):
+    path = tmp_path / "broker_c.json"
+    path.write_text(body, encoding="utf-8")
+    with pytest.raises(InputError):
+        read_broker_c(path)
+
+
+def test_sub_second_timestamps_are_truncated():
+    assert to_utc("2026-04-13T12:49:02.900+02:00", "iso") == datetime(2026, 4, 13, 10, 49, 2, tzinfo=timezone.utc)

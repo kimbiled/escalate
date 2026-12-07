@@ -41,6 +41,9 @@ class RawRecord:
     currency: Any
     fee: Any
     decimal_comma: bool = False
+    # The row's shape is broken (wrong number of CSV fields, a fill that is not
+    # an object), so its fields cannot be trusted at all.
+    malformed: bool = False
 
 
 @dataclass

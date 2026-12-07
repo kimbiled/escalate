@@ -96,5 +96,32 @@ def test_source_unreachable_without_cache_is_a_clear_error(tmp_path):
     def offline(request, timeout):
         raise OSError("network down")
 
-    with pytest.raises(FxError, match="cannot reach"):
+    with pytest.raises(FxError, match="failed and no cached rates"):
         FrankfurterSource(tmp_path, opener=offline).rates(date(2026, 3, 22), date(2026, 5, 29))
+
+
+class BodyOpener:
+    def __init__(self, body):
+        self.body = body
+
+    def __call__(self, request, timeout):
+        return io.BytesIO(self.body.encode())
+
+
+@pytest.mark.parametrize("body", ['{"message": "not found"}', "<html>", '{"base": "EUR", "rates": {"2026-04-02": {"USD": 0}}}'])
+def test_bad_response_is_an_error_and_never_cached(tmp_path, body):
+    with pytest.raises(FxError):
+        FrankfurterSource(tmp_path, opener=BodyOpener(body)).rates(date(2026, 3, 22), date(2026, 5, 29))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_corrupt_cache_file_names_itself(tmp_path):
+    (tmp_path / "fx_2026-03-22_2026-05-29.json").write_text("{oops", encoding="utf-8")
+    with pytest.raises(FxError, match="delete it"):
+        FrankfurterSource(tmp_path, opener=BodyOpener("unused")).rates(date(2026, 3, 22), date(2026, 5, 29))
+
+
+def test_easter_monday_through_apply_fx():
+    pln = trade(datetime(2026, 4, 6, tzinfo=timezone.utc), "PLN")
+    apply_fx([pln], FxRates.from_eur_base(ECB))
+    assert (pln.fx_rate, pln.fx_date) == (Decimal("0.3"), date(2026, 4, 2))

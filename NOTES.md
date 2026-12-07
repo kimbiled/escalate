@@ -12,11 +12,12 @@
 - Broker C: symbol, side and currency live on the order, each fill is one trade. `source_row` is the 1-based fill index across all orders; `fill_id` is ignored (it repeats: fills 6, 7, 9, 10 are all `C-1003-1`).
 - Broker C `raw` is the fill as compact JSON (`separators=(",", ":")`, keys in file order). Numbers are re-printed by Python, so `1.0` stays `1.0` but a hypothetical `1.10` would become `1.1`.
 - Sides: case-insensitive `buy`/`b` → BUY, `sell`/`s` → SELL, anything else (`hold`) → `bad_side`.
-- ISO timestamps must carry an offset or `Z`; a naive date-time would be `bad_date` (ambiguous). A plain date is midnight UTC, like A and B.
+- ISO timestamps must carry an offset or `Z`; a naive date-time would be `bad_date` (ambiguous). A plain date is midnight UTC, like A and B. Fractional seconds are truncated on read, so sorting, the 1 s window and the written `executed_at_utc` agree.
+- Broken shapes (none in the provided data, found in review): a CSV line whose field count differs from the header, or a broker C fill that is not an object, is logged as `unparseable_number` (the closest allowed reason) instead of being guessed: a short row would otherwise get fee 0, a long one a shifted price. A missing header column, invalid UTF-8/JSON or a broker C document without an `orders` list stops the run with a clear error (exit 2), since no row of that file can be trusted.
 
 ### Validation
 - Validation runs before dedupe, so an invalid row is never the "kept row" a duplicate points to.
-- One reason per anomaly row; the first failing check wins: `bad_date`, `missing_ticker`, `bad_side`, `unparseable_number` (quantity, price, fee), `non_positive_quantity`, `non_positive_price`, `unknown_currency`.
+- One reason per anomaly row; the first failing check wins: broken shape (`unparseable_number`), `bad_date`, `missing_ticker`, `bad_side`, `unparseable_number` (quantity, price, fee), `non_positive_quantity`, `non_positive_price`, `unknown_currency`.
 - An empty fee is 0; a fee that does not parse is `unparseable_number`. Negative fees are kept as given (could be rebates); none occur.
 
 ### Duplicates
@@ -32,6 +33,7 @@
 - The raw response is cached in `.cache/fx_{start}_{end}.json` (gitignored): 1 HTTP call on a cold cache, 0 on a warm one. A hard counter refuses an 11th call. If the API is down and there is no cache, the run stops with a clear error; rates are never invented.
 - Lookup: the latest publication date `<=` the trade's UTC date. The ECB has no 2026-04-03 (Good Friday) or 2026-04-06 (Easter Monday), so B 5 (06.04, PLN) uses 2026-04-02; B 9 (Saturday 11.04) uses 2026-04-10. C 34 `2026-05-05T00:40+02:00` is 2026-05-04 in UTC and uses that day's rate.
 - If no earlier date exists the run fails instead of guessing.
+- A response is validated (base EUR, a non-empty `rates` object, every rate > 0) *before* it is cached, so a 200 with an error body cannot poison later runs. A corrupt cache file fails with its path and "delete it to fetch again".
 
 ### P&L
 - FIFO per ticker across all brokers, in ledger order. Lots carry unrounded `price_usd`; rounding happens only in the writers.
@@ -40,5 +42,13 @@
 - Date-only trades (A, B) sit at `T00:00:00Z`, so on the same day they come before broker C's timed fills. That decides which lot a SELL matches; it is a consequence of the spec's ordering rule, not a choice.
 
 ## What I'd do next
+
+- Keep broker C `raw` byte-exact: today a fill is re-serialised, so `2.50` would print as `2.5` (no such value in the data). Slicing the fill's text from the source would fix it.
+- Cut exchange suffixes for broker B only. Today `.` is cut for every broker, so a US symbol like `BRK.B` from A or C would become `BRK`.
+- Cap the FX fallback (e.g. 5 days) and flag stale rates; today an odd gap falls back without limit (visible in `fx_date`, but not flagged).
+- Write output files atomically (temp file + rename) so a failed run never leaves a mix of old and new files.
+- Support quoted CSV fields with embedded newlines (needs a line-tracking reader).
+- A summary line per broker (rows read / kept / dropped) in the CLI output, and a `--offline` flag that only uses the cache.
+- Code was reviewed by two independent agent passes (spec correctness with hand-recomputed rows, and silent-failure hunting); their robustness findings are fixed above, the rest is this list.
 
 ## Time spent

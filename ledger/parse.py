@@ -85,8 +85,10 @@ def to_utc(value: Any, fmt: str) -> datetime:
                 return parsed.replace(tzinfo=timezone.utc)
             if parsed.tzinfo is None:
                 raise ParseError("bad_date", f"no UTC offset: {text!r}")
-            return parsed.astimezone(timezone.utc)
-    except ValueError as exc:
+            # Whole seconds, like executed_at_utc, so sorting, the 1 s duplicate
+            # window and the written value all see the same time.
+            return parsed.astimezone(timezone.utc).replace(microsecond=0)
+    except (ValueError, OverflowError) as exc:
         if isinstance(exc, ParseError):
             raise
         raise ParseError("bad_date", repr(value)) from None

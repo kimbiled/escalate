@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from .brokers import InputError
 from .fx import FrankfurterSource, FxError
 from .pipeline import run
 from .report import write_anomalies, write_ledger, write_pnl
@@ -28,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     source = FrankfurterSource(args.cache_dir)
     try:
         result = run(args.input, source)
-    except (FxError, FileNotFoundError) as err:
+    except (FxError, InputError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 2
 

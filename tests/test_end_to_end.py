@@ -78,3 +78,14 @@ def test_writers_headers_and_order(tmp_path):
         "ticker,buys,sells,quantity_bought,quantity_sold,realized_pnl_usd,fees_usd,open_quantity"
     )
     assert (tmp_path / "anomalies.csv").read_text().splitlines()[0] == "source_file,source_row,reason,raw"
+
+
+def test_every_input_row_is_in_the_ledger_or_dropped_with_a_reason():
+    from ledger.brokers import read_all
+
+    records = {(r.source_file, r.source_row) for r in read_all(DATA)}
+    result = run(DATA, FlatRates())
+    in_ledger = {(t.source_file, t.source_row) for t in result.ledger}
+    dropped = {(a.source_file, a.source_row) for a in result.anomalies if a.reason != "sell_exceeds_holdings"}
+    assert in_ledger.isdisjoint(dropped)
+    assert in_ledger | dropped == records

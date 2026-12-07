@@ -7,7 +7,9 @@ Rates are fetched with base=EUR (the raw ECB numbers) and turned into
 from __future__ import annotations
 
 import bisect
+import http.client
 import json
+import sys
 import urllib.error
 import urllib.request
 from datetime import date, timedelta
@@ -28,6 +30,29 @@ class FxError(RuntimeError):
     pass
 
 
+def _positive(value, day: str, currency: str) -> Decimal:
+    rate = value if isinstance(value, Decimal) else Decimal(str(value))
+    if not rate.is_finite() or rate <= 0:
+        raise FxError(f"bad {currency} rate {value!r} on {day}")
+    return rate
+
+
+def parse_response(body: str) -> FxRates:
+    """Validate a Frankfurter range response (base EUR) and build the rates."""
+    try:
+        payload = json.loads(body, parse_float=Decimal)
+        if not isinstance(payload, dict) or payload.get("base") != "EUR":
+            raise FxError("not a base=EUR rates response")
+        rates = payload["rates"]
+        if not isinstance(rates, dict) or not rates:
+            raise FxError("response has no rates")
+        return FxRates.from_eur_base(rates)
+    except FxError:
+        raise
+    except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError) as exc:
+        raise FxError(f"malformed rates response: {exc!r}") from exc
+
+
 class FxRates:
     """USD per unit, by ECB publication date."""
 
@@ -39,13 +64,13 @@ class FxRates:
     def from_eur_base(cls, rates: dict[str, dict[str, Decimal]]) -> FxRates:
         usd_per_unit: dict[date, dict[str, Decimal]] = {}
         for day, row in rates.items():
-            usd = row.get("USD")
+            per_eur = {currency: _positive(value, day, currency) for currency, value in row.items()}
+            usd = per_eur.pop("USD", None)
             if usd is None:
                 continue
-            converted = {"EUR": Decimal(usd)}
-            for currency, per_eur in row.items():
-                if currency != "USD":
-                    converted[currency] = Decimal(usd) / Decimal(per_eur)
+            converted = {"EUR": usd}
+            for currency, value in per_eur.items():
+                converted[currency] = usd / value
             usd_per_unit[date.fromisoformat(day)] = converted
         return cls(usd_per_unit)
 
@@ -79,20 +104,21 @@ class FrankfurterSource:
     def rates(self, start: date, end: date) -> FxRates:
         cache_file = self.cache_dir / f"fx_{start}_{end}.json"
         if cache_file.is_file():
-            body = cache_file.read_text(encoding="utf-8")
-        else:
-            body = self._fetch(start, end)
+            try:
+                return parse_response(cache_file.read_text(encoding="utf-8"))
+            except (FxError, UnicodeDecodeError) as err:
+                raise FxError(f"{err} in cache file {cache_file}; delete it to fetch again") from err
+
+        body = self._fetch(start, end)
+        rates = parse_response(body)  # validate before caching, so a bad body is never cached
+        try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             tmp = cache_file.with_suffix(".tmp")
             tmp.write_text(body, encoding="utf-8")
             tmp.replace(cache_file)
-        try:
-            payload = json.loads(body, parse_float=Decimal)
-            if payload.get("base") != "EUR":
-                raise FxError(f"expected base EUR, got {payload.get('base')!r}")
-            return FxRates.from_eur_base(payload["rates"])
-        except (ValueError, KeyError, TypeError) as exc:
-            raise FxError(f"unexpected FX response in {cache_file}: {exc}") from exc
+        except OSError as err:
+            print(f"warning: could not cache FX rates in {cache_file}: {err}", file=sys.stderr)
+        return rates
 
     def _fetch(self, start: date, end: date) -> str:
         if self.http_calls >= MAX_HTTP_CALLS:
@@ -103,8 +129,8 @@ class FrankfurterSource:
         try:
             with self.opener(request, timeout=self.timeout) as response:
                 return response.read().decode("utf-8")
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise FxError(f"cannot reach {API_URL} and no cached rates for {start}..{end}: {exc}") from exc
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, UnicodeDecodeError) as exc:
+            raise FxError(f"FX request {url} failed and no cached rates for {start}..{end}: {exc}") from exc
 
 
 def apply_fx(trades: list[Trade], rates: FxRates | None) -> None:

@@ -1,11 +1,13 @@
 """Turn RawRecords into Trades, or into Anomalies when a field is invalid.
 
 One reason per row: the first failing check wins, in this order:
-bad_date, missing_ticker, bad_side, unparseable_number (quantity, price, fee),
+malformed row (logged as unparseable_number), bad_date, missing_ticker, bad_side, unparseable_number (quantity, price, fee),
 non_positive_quantity, non_positive_price, unknown_currency.
 """
 
 from __future__ import annotations
+
+from decimal import Decimal
 
 from .model import Anomaly, RawRecord, Trade
 from .parse import ParseError, normalize_ticker, parse_number, parse_side, to_utc
@@ -13,7 +15,7 @@ from .parse import ParseError, normalize_ticker, parse_number, parse_side, to_ut
 KNOWN_CURRENCIES = ("USD", "EUR", "PLN", "CHF", "GBP")
 
 
-def _parse_fee(record: RawRecord):
+def _parse_fee(record: RawRecord) -> Decimal:
     if record.fee is None or (isinstance(record.fee, str) and not record.fee.strip()):
         return parse_number("0")
     return parse_number(record.fee, record.decimal_comma)
@@ -21,6 +23,8 @@ def _parse_fee(record: RawRecord):
 
 def validate(record: RawRecord) -> Trade | Anomaly:
     try:
+        if record.malformed:
+            raise ParseError("unparseable_number", "row does not match the file's structure")
         executed_at = to_utc(record.timestamp, record.timestamp_format)
         ticker = normalize_ticker(record.ticker)
         side = parse_side(record.side)
