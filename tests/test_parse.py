@@ -4,7 +4,19 @@ from decimal import Decimal
 import pytest
 
 from ledger.brokers import read_broker_a, read_broker_b, read_broker_c
+from ledger.model import Anomaly, RawRecord, Trade
 from ledger.parse import ParseError, normalize_ticker, parse_number, parse_side, to_utc
+from ledger.validate import validate
+
+
+def raw_record(**overrides):
+    fields = dict(
+        broker="B", source_file="broker_b.csv", source_row=2, raw="line",
+        timestamp="01.04.2026", timestamp_format="eu", ticker="ASML.NL", side="Buy",
+        quantity="78", price="1 179,46", currency="EUR", fee="82,80", decimal_comma=True,
+    )
+    fields.update(overrides)
+    return RawRecord(**fields)
 
 
 @pytest.mark.parametrize(
@@ -120,3 +132,36 @@ def test_broker_c_fill_numbering_and_raw(tmp_path):
     assert records[1].ticker == "AZN" and records[1].currency == "GBP"
     assert records[0].price == Decimal("411.57")
     assert records[0].raw == '{"fill_id":"x","executed_at":"2026-04-02T11:16:04Z","quantity":"34","price":411.57,"fee":5.6}'
+
+
+def test_validate_good_row():
+    trade = validate(raw_record())
+    assert isinstance(trade, Trade)
+    assert (trade.trade_id, trade.ticker, trade.side) == ("B-2", "ASML", "BUY")
+    assert (trade.quantity, trade.price, trade.fee) == (Decimal("78"), Decimal("1179.46"), Decimal("82.80"))
+
+
+def test_validate_empty_fee_is_zero():
+    assert validate(raw_record(fee="")).fee == Decimal("0")
+
+
+@pytest.mark.parametrize(
+    "overrides, reason",
+    [
+        ({"timestamp": "31.02.2026"}, "bad_date"),
+        ({"ticker": ""}, "missing_ticker"),
+        ({"side": "hold"}, "bad_side"),
+        ({"quantity": "1O"}, "unparseable_number"),
+        ({"fee": "x"}, "unparseable_number"),
+        ({"quantity": "0"}, "non_positive_quantity"),
+        ({"price": "-5"}, "non_positive_price"),
+        ({"currency": "XYZ"}, "unknown_currency"),
+        # several problems: the first check in the fixed order wins
+        ({"timestamp": "bad", "ticker": "", "price": "-5"}, "bad_date"),
+        ({"quantity": "0", "currency": "XYZ"}, "non_positive_quantity"),
+    ],
+)
+def test_validate_reasons(overrides, reason):
+    result = validate(raw_record(**overrides))
+    assert isinstance(result, Anomaly)
+    assert (result.reason, result.source_row, result.raw) == (reason, 2, "line")
