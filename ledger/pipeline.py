@@ -3,11 +3,39 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Protocol
 
+from .brokers import read_all
+from .fx import FxRates, apply_fx, needed_range
 from .model import Anomaly, Trade
+from .pnl import TickerPnl, compute_pnl
+from .validate import validate_all
 
 DUPLICATE_WINDOW = timedelta(seconds=1)
+
+
+class RateSource(Protocol):
+    def rates(self, start: date, end: date) -> FxRates: ...
+
+
+@dataclass
+class Result:
+    ledger: list[Trade]
+    pnl: list[TickerPnl]
+    anomalies: list[Anomaly]
+
+
+def run(input_dir: Path, rate_source: RateSource) -> Result:
+    trades, anomalies = validate_all(read_all(input_dir))
+    ledger, duplicates = dedupe(sort_trades(trades))
+    span = needed_range(ledger)
+    apply_fx(ledger, rate_source.rates(*span) if span else None)
+    books, oversold = compute_pnl(ledger)
+    all_anomalies = sorted(anomalies + duplicates + oversold, key=lambda a: (a.source_file, a.source_row))
+    return Result(ledger, books, all_anomalies)
 
 
 def sort_trades(trades: list[Trade]) -> list[Trade]:
