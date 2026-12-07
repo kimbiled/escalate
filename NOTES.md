@@ -24,6 +24,7 @@
 - The 1 s window is inclusive (`Δt <= 1 s`). It has to be: C fills 9 and 10 repeat fill 6 exactly one second later.
 - A row is compared only with *kept* rows of the same broker, walking in ledger order (`executed_at_utc`, then `trade_id`). The first is kept; every later match, exact copies included, is logged as `duplicate`.
 - Dedupe does not rely on neighbouring rows: A 43 and A 49 repeat A 16 and A 24 from far up the file.
+- In time order the latest kept row of a key is the closest one, so dedupe keeps one timestamp per key and stays linear (the first version compared with every kept row: 20k rows sharing a key took 12 s).
 - Quantity and price compare as numbers (`10` == `10.0`). `fill_id` is not part of the key.
 - The `trade_id` tie-break is plain string order (`A-10` before `A-9`), as the spec asks. FIFO runs in the same order.
 
@@ -33,7 +34,7 @@
 - The raw response is cached in `.cache/fx_{start}_{end}.json` (gitignored): 1 HTTP call on a cold cache, 0 on a warm one. A hard counter refuses an 11th call. If the API is down and there is no cache, the run stops with a clear error; rates are never invented.
 - Lookup: the latest publication date `<=` the trade's UTC date. The ECB has no 2026-04-03 (Good Friday) or 2026-04-06 (Easter Monday), so B 5 (06.04, PLN) uses 2026-04-02; B 9 (Saturday 11.04) uses 2026-04-10. C 34 `2026-05-05T00:40+02:00` is 2026-05-04 in UTC and uses that day's rate.
 - If no earlier date exists the run fails instead of guessing.
-- A response is validated (base EUR, a non-empty `rates` object, every rate > 0) *before* it is cached, so a 200 with an error body cannot poison later runs. A corrupt cache file fails with its path and "delete it to fetch again".
+- A response is validated (base EUR, a non-empty `rates` object, a valid date and a USD rate on every day, every rate a JSON number > 0) *before* it is cached, so a 200 with an error body cannot poison later runs. A corrupt cache file fails with its path and "delete it to fetch again".
 
 ### P&L
 - FIFO per ticker across all brokers, in ledger order. Lots carry unrounded `price_usd`; rounding happens only in the writers.
@@ -49,6 +50,7 @@
 - Write output files atomically (temp file + rename) so a failed run never leaves a mix of old and new files.
 - Support quoted CSV fields with embedded newlines (needs a line-tracking reader).
 - A summary line per broker (rows read / kept / dropped) in the CLI output, and a `--offline` flag that only uses the cache.
-- Code was reviewed by two independent agent passes (spec correctness with hand-recomputed rows, and silent-failure hunting); their robustness findings are fixed above, the rest is this list.
+- Code was reviewed by two independent agent passes (spec correctness with hand-recomputed rows, and silent-failure hunting), then by a per-module QA pass. Their robustness findings that were cheap to fix are fixed (malformed rows, FX response validation, linear dedupe, clean exit code 2 for unwritable `--out`, oversized CSV fields, unreadable JSON); the rest is this list.
+- The assignment text (`TASK.md`) is deliberately not committed: it is the issuer's material. `CLAUDE.md` refers to it by name.
 
 ## Time spent
