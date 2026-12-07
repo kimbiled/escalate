@@ -125,3 +125,22 @@ def test_easter_monday_through_apply_fx():
     pln = trade(datetime(2026, 4, 6, tzinfo=timezone.utc), "PLN")
     apply_fx([pln], FxRates.from_eur_base(ECB))
     assert (pln.fx_rate, pln.fx_date) == (Decimal("0.3"), date(2026, 4, 2))
+
+
+@pytest.mark.parametrize(
+    "rates",
+    [
+        '{"2026-04-02": {"PLN": 4.2855}}',                       # no USD at all
+        '{"2026-04-02": {"USD": 1.15}, "2026-04-03": {"PLN": 4.2}}',  # one day without USD
+        '{"2026-04-02": {"USD": "1.15"}}',                       # string rate
+        '{"2026-04-02": {"USD": true}}',                         # bool rate
+        '{"2026-04-02": {"USD": -1.15}}',                        # negative rate
+        '{"not-a-date": {"USD": 1.15}}',                         # bad date key
+        '{"2026-04-02": [1.15]}',                                # row is not an object
+    ],
+)
+def test_unusable_rates_are_rejected_and_never_cached(tmp_path, rates):
+    body = '{"base": "EUR", "rates": ' + rates + "}"
+    with pytest.raises(FxError):
+        FrankfurterSource(tmp_path, opener=BodyOpener(body)).rates(date(2026, 3, 22), date(2026, 5, 29))
+    assert list(tmp_path.iterdir()) == []

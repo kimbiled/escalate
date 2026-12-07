@@ -31,7 +31,10 @@ class FxError(RuntimeError):
 
 
 def _positive(value, day: str, currency: str) -> Decimal:
-    rate = value if isinstance(value, Decimal) else Decimal(str(value))
+    """A rate must be a JSON number (not a string or bool), finite and > 0."""
+    if isinstance(value, bool) or not isinstance(value, (Decimal, int)):
+        raise FxError(f"{currency} rate on {day} is not a number: {value!r}")
+    rate = Decimal(value)
     if not rate.is_finite() or rate <= 0:
         raise FxError(f"bad {currency} rate {value!r} on {day}")
     return rate
@@ -64,10 +67,13 @@ class FxRates:
     def from_eur_base(cls, rates: dict[str, dict[str, Decimal]]) -> FxRates:
         usd_per_unit: dict[date, dict[str, Decimal]] = {}
         for day, row in rates.items():
+            if not isinstance(row, dict):
+                raise FxError(f"rates for {day} are not an object")
             per_eur = {currency: _positive(value, day, currency) for currency, value in row.items()}
             usd = per_eur.pop("USD", None)
             if usd is None:
-                continue
+                # Every ECB publication has USD; without it no currency can be converted.
+                raise FxError(f"no USD rate on {day}")
             converted = {"EUR": usd}
             for currency, value in per_eur.items():
                 converted[currency] = usd / value
