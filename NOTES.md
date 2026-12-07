@@ -26,6 +26,13 @@
 - Quantity and price compare as numbers (`10` == `10.0`). `fill_id` is not part of the key.
 - The `trade_id` tie-break is plain string order (`A-10` before `A-9`), as the spec asks. FIFO runs in the same order.
 
+### FX
+- One request: `/v1/{start}..{end}?base=EUR&symbols=USD,PLN,CHF,GBP`, where `start` = earliest non-USD UTC trade date − 10 days (so the first trade can fall back over a long weekend) and `end` = latest non-USD trade date. USD trades need no rate.
+- I fetch raw ECB numbers (base EUR) and compute USD per unit in Decimal: EUR → `USD`, X → `USD / X`. Asking the API for `base=USD` would add a second, hidden rounding.
+- The raw response is cached in `.cache/fx_{start}_{end}.json` (gitignored): 1 HTTP call on a cold cache, 0 on a warm one. A hard counter refuses an 11th call. If the API is down and there is no cache, the run stops with a clear error; rates are never invented.
+- Lookup: the latest publication date `<=` the trade's UTC date. The ECB has no 2026-04-03 (Good Friday) or 2026-04-06 (Easter Monday), so B 5 (06.04, PLN) uses 2026-04-02; B 9 (Saturday 11.04) uses 2026-04-10. C 34 `2026-05-05T00:40+02:00` is 2026-05-04 in UTC and uses that day's rate.
+- If no earlier date exists the run fails instead of guessing.
+
 ## What I'd do next
 
 ## Time spent
