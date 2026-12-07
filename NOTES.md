@@ -54,3 +54,5 @@
 - The assignment text (`TASK.md`) is deliberately not committed: it is the issuer's material. `CLAUDE.md` refers to it by name.
 
 ## Time spent
+
+About 1.5 hours in total.
