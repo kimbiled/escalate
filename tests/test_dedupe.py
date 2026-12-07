@@ -54,3 +54,28 @@ def test_far_away_copy_is_matched_regardless_of_file_order():
 
 def test_sort_uses_plain_string_trade_id():
     assert [t.trade_id for t in sort_trades([trade(9), trade(10)])] == ["C-10", "C-9"]
+
+
+def test_chain_is_compared_with_kept_rows_only():
+    # t0 kept, t0+1 duplicate of t0, t0+2 is 2 s from the kept t0 -> kept, t0+3 duplicate of t0+2
+    assert run(trade(1), trade(2, seconds=1), trade(3, seconds=2), trade(4, seconds=3)) == (
+        ["C-1", "C-3"],
+        [(2, "duplicate"), (4, "duplicate")],
+    )
+
+
+def test_many_rows_with_one_key_stay_linear():
+    import time
+
+    trades = [trade(n, seconds=2 * n) for n in range(1, 50_001)]  # same key, all 2 s apart, all kept
+    started = time.perf_counter()
+    kept, dups = dedupe(trades)
+    assert (len(kept), len(dups)) == (50_000, 0)
+    assert time.perf_counter() - started < 5  # the old all-pairs scan took minutes here
+
+
+def test_unsorted_input_is_refused():
+    import pytest
+
+    with pytest.raises(ValueError, match="ledger order"):
+        dedupe([trade(2, seconds=5), trade(1)])

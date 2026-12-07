@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -51,15 +50,22 @@ def dedupe(trades: list[Trade]) -> tuple[list[Trade], list[Anomaly]]:
     so the first one is kept and every later match, exact copies included,
     is logged. Rows are compared with kept rows only, never with other
     duplicates, and never with rows of another broker.
+
+    Because `trades` is in time order, the latest kept row of a key is the
+    closest one: if it is more than 1 s away, every earlier kept row is too.
+    So one timestamp per key is enough, which keeps this linear.
     """
     kept: list[Trade] = []
     duplicates: list[Anomaly] = []
-    kept_times = defaultdict(list)  # key -> executed_at of kept rows
+    last_kept: dict[tuple, datetime] = {}  # key -> executed_at of the latest kept row
     for trade in trades:
         key = (trade.broker, trade.ticker, trade.side, trade.quantity, trade.price)
-        if any(abs(trade.executed_at - seen) <= DUPLICATE_WINDOW for seen in kept_times[key]):
+        previous = last_kept.get(key)
+        if previous is not None and trade.executed_at < previous:
+            raise ValueError("dedupe() needs trades in ledger order; call sort_trades() first")
+        if previous is not None and trade.executed_at - previous <= DUPLICATE_WINDOW:
             duplicates.append(Anomaly(trade.source_file, trade.source_row, "duplicate", trade.raw))
             continue
-        kept_times[key].append(trade.executed_at)
+        last_kept[key] = trade.executed_at
         kept.append(trade)
     return kept, duplicates
